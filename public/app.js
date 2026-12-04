@@ -350,9 +350,9 @@ function briefField(prefix, value = '') {
   </div>`;
 }
 
-/** Wires up a briefField(): file picking, drag & drop, text extraction and background upload. */
-function wireBrief(scope) {
-  const st = { file: null, pending: null };
+/** Wires up a briefField(): file picking, drag & drop, text extraction and background upload.
+ *  Pass the previous state object back in to survive a re-render. */
+function wireBrief(scope, st = { file: null, pending: null }) {
   const ta = $('textarea[name=brief]', scope);
   const input = $('[data-file-input]', scope);
   const zone = $('[data-dropzone]', scope);
@@ -390,6 +390,7 @@ function wireBrief(scope) {
   zone.addEventListener('drop', (e) => { e.preventDefault(); zone.classList.remove('is-over'); take(e.dataTransfer.files[0]); });
   // Dropping onto the textarea itself should behave the same.
   ta.addEventListener('drop', (e) => { if (e.dataTransfer.files.length) { e.preventDefault(); take(e.dataTransfer.files[0]); } });
+  if (st.file) setPill(st.file.name);
   return st;
 }
 
@@ -549,13 +550,13 @@ function showHome() {
     }
     if (a.dataset.action === 'sample') {
       const due = new Date(); due.setDate(due.getDate() + 21);
-      form.title.value = SAMPLE.title;
-      form.course.value = SAMPLE.course;
-      form.teammates.value = SAMPLE.teammates;
-      form.brief.value = SAMPLE.brief;
-      form.dueDate.value = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`;
+      form.elements.title.value = SAMPLE.title;
+      form.elements.course.value = SAMPLE.course;
+      form.elements.teammates.value = SAMPLE.teammates;
+      form.elements.brief.value = SAMPLE.brief;
+      form.elements.dueDate.value = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`;
       $('#new').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      form.creatorName.focus({ preventScroll: true });
+      form.elements.creatorName.focus({ preventScroll: true });
       toast('Sample loaded — add your name, then hit Break it down.');
     }
   };
@@ -563,19 +564,19 @@ function showHome() {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     showFormError(form, '');
-    const title = form.title.value.trim();
-    const creatorName = form.creatorName.value.trim();
-    const text = form.brief.value.trim();
-    if (!title) { showFormError(form, 'Give the assignment a title.'); form.title.focus(); return; }
-    if (!creatorName) { showFormError(form, 'Add your name so your group knows who started it.'); form.creatorName.focus(); return; }
-    if (text && text.length < 40) { showFormError(form, 'That brief is very short — paste the full instructions so the AI can split it properly.'); form.brief.focus(); return; }
+    const title = form.elements.title.value.trim();
+    const creatorName = form.elements.creatorName.value.trim();
+    const text = form.elements.brief.value.trim();
+    if (!title) { showFormError(form, 'Give the assignment a title.'); form.elements.title.focus(); return; }
+    if (!creatorName) { showFormError(form, 'Add your name so your group knows who started it.'); form.elements.creatorName.focus(); return; }
+    if (text && text.length < 40) { showFormError(form, 'That brief is very short — paste the full instructions so the AI can split it properly.'); form.elements.brief.focus(); return; }
     const btn = e.submitter || $('button[type=submit]', form);
     await withBusy(btn, async () => {
       try {
         if (brief.pending) await brief.pending;
-        const teammates = form.teammates.value.split(/[,\n;]/).map((s) => s.trim()).filter(Boolean);
+        const teammates = form.elements.teammates.value.split(/[,\n;]/).map((s) => s.trim()).filter(Boolean);
         const r = await api('POST', '/api/groups', {
-          title, creatorName, teammates, course: form.course.value, dueDate: form.dueDate.value || null,
+          title, creatorName, teammates, course: form.elements.course.value, dueDate: form.elements.dueDate.value || null,
           brief: text, briefFile: brief.file,
         });
         store.set(`wc:me:${r.groupId}`, r.memberId);
@@ -590,7 +591,10 @@ function showHome() {
    Group board
    ========================================================================== */
 
-const G = { id: null, data: null, me: null, filter: 'all', breaking: false, breakError: '', inflight: false };
+const G = {
+  id: null, data: null, me: null, filter: 'all', breaking: false, breakError: '', inflight: false,
+  active: false, stale: false, briefDraft: '', briefState: null,
+};
 const meMember = () => G.data?.members.find((m) => m.id === G.me) || null;
 const memberById = (id) => G.data?.members.find((m) => m.id === id) || null;
 
@@ -607,7 +611,10 @@ const skeleton = () => `<div class="skeleton" aria-busy="true" aria-label="Loadi
 async function showGroup(gid) {
   const token = ++viewToken;
   resetHandlers();
-  Object.assign(G, { id: gid, data: null, me: store.get(`wc:me:${gid}`), filter: 'all', breaking: false, breakError: '', inflight: false });
+  Object.assign(G, {
+    id: gid, data: null, me: store.get(`wc:me:${gid}`), filter: 'all', breaking: false, breakError: '', inflight: false,
+    active: true, stale: false, briefDraft: '', briefState: { file: null, pending: null },
+  });
   main.innerHTML = skeleton();
   let data;
   try { data = await api('GET', `/api/groups/${gid}`); } catch (e) {
@@ -624,7 +631,7 @@ async function showGroup(gid) {
   const timer = setInterval(poll, 5000);
   const onVis = () => { if (document.visibilityState === 'visible') poll(); };
   document.addEventListener('visibilitychange', onVis);
-  cleanup = () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVis); };
+  cleanup = () => { G.active = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVis); };
 
   const auto = sessionStorage.getItem(`wc:auto:${gid}`);
   sessionStorage.removeItem(`wc:auto:${gid}`);
@@ -645,8 +652,15 @@ function applyState(s) {
   G.data = s;
   if (G.me && !meMember()) { setMe(null); toast("You were removed from this group's list. Pick your name again."); }
   rememberRecent(s.group);
+  // Don't yank the page out from under someone mid-typing; catch up when they leave the field.
+  if (isTyping()) { G.stale = true; return; }
   renderBoard();
 }
+
+const isTyping = () => main.contains(document.activeElement) && document.activeElement.matches('textarea, input, select');
+main.addEventListener('focusout', () => setTimeout(() => {
+  if (G.active && G.stale && !isTyping() && !G.breaking) { G.stale = false; renderBoard(); }
+}, 0));
 
 function requireMe() {
   if (meMember()) return true;
@@ -662,7 +676,7 @@ async function mutate(btn, method, path, body = {}) {
     applyState(r.state ?? r);
     return r;
   } catch (e) {
-    toast(e.message, 'error');
+    if (!dialog.open) toast(e.message, 'error'); // dialogs show the error inline instead
     if (e.status === 404 || e.status === 409) { G.inflight = false; poll(); }
     throw e;
   } finally { G.inflight = false; }
@@ -676,6 +690,9 @@ function renderBoard() {
   const due = dueInfo(group.dueDate);
   const focusKey = document.activeElement?.dataset?.key;
   const logScroll = $('.log', main)?.scrollTop ?? 0;
+  const draft = $('form[data-form=brief] textarea', main);
+  if (draft) G.briefDraft = draft.value;
+  G.stale = false;
 
   const counts = {
     all: tasks.length,
@@ -785,7 +802,11 @@ function renderBoard() {
   if (focusKey && !dialog.open) $(`[data-key="${CSS.escape(focusKey)}"]`, main)?.focus({ preventScroll: true });
   const log = $('.log', main);
   if (log) log.scrollTop = logScroll;
-  $$('.log .glyph', main).forEach((g) => { g.style.marginRight = '.15rem'; g.style.display = 'inline-grid'; g.style.verticalAlign = '-.2em'; });
+  const briefForm = $('form[data-form=brief]', main);
+  if (briefForm) {
+    $('textarea', briefForm).value = G.briefDraft;
+    wireBrief(briefForm, G.briefState);
+  }
 }
 
 function tasksSection(visible, me) {
@@ -925,8 +946,7 @@ async function runBreakdown({ brief, briefState, replace = false } = {}) {
   renderBoard();
   try {
     if (briefState?.pending) await briefState.pending;
-    if (briefState?.file) await api('PATCH', `/api/groups/${G.id}`, { actorId: G.me }); // keeps rev fresh; file is shown via brief text
-    const s = await api('POST', `/api/groups/${G.id}/breakdown`, { actorId: G.me, brief, replace });
+    const s = await api('POST', `/api/groups/${G.id}/breakdown`, { actorId: G.me, brief, replace, briefFile: briefState?.file || null });
     G.breaking = false;
     applyState(s);
     const n = s.tasks.filter((t) => t.source === 'ai' && t.status === 'open' && !t.assigneeId).length;
@@ -965,7 +985,7 @@ function askWhoAmI() {
     $('[data-join]', d)?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const f = e.currentTarget;
-      const name = f.name.value.trim();
+      const name = f.elements.name.value.trim();
       if (!name) return showFormError(f, 'Enter your name.');
       await withBusy($('button[type=submit]', f), async () => {
         try {
@@ -993,7 +1013,7 @@ function addMemberDialog() {
     $('form', d).addEventListener('submit', async (e) => {
       e.preventDefault();
       const f = e.currentTarget;
-      const name = f.name.value.trim();
+      const name = f.elements.name.value.trim();
       if (!name) return showFormError(f, 'Enter a name.');
       await withBusy($('button[type=submit]', f), async () => {
         try {
@@ -1026,7 +1046,7 @@ function memberDialog(m) {
     const f = $('form', d);
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const name = f.name.value.trim();
+      const name = f.elements.name.value.trim();
       if (!name) return showFormError(f, 'Enter a name.');
       try { await mutate($('button[type=submit]', f), 'PATCH', `/api/groups/${G.id}/members/${m.id}`, { name }); closeDialog(); } catch (err) { showFormError(f, err.message); }
     });
@@ -1091,12 +1111,12 @@ function taskDialog(t) {
     });
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const title = f.title.value.trim();
-      if (!title) { showFormError(f, 'Give the task a title.'); f.title.focus(); return; }
+      const title = f.elements.title.value.trim();
+      if (!title) { showFormError(f, 'Give the task a title.'); f.elements.title.focus(); return; }
       const body = {
-        title, description: f.description.value, phase: f.phase.value, points: Number(f.points.value),
+        title, description: f.elements.description.value, phase: f.elements.phase.value, points: Number(f.elements.points.value),
       };
-      const assigneeId = f.assignee.value ? Number(f.assignee.value) : null;
+      const assigneeId = f.elements.assignee.value ? Number(f.elements.assignee.value) : null;
       const btn = $('button[type=submit]', f);
       try {
         if (isNew) {
@@ -1107,7 +1127,7 @@ function taskDialog(t) {
           }
           toast('Task added.');
         } else {
-          await mutate(btn, 'PATCH', `/api/groups/${G.id}/tasks/${t.id}`, { ...body, assigneeId, status: f.done.checked ? 'done' : 'open' });
+          await mutate(btn, 'PATCH', `/api/groups/${G.id}/tasks/${t.id}`, { ...body, assigneeId, status: f.elements.done.checked ? 'done' : 'open' });
         }
         closeDialog();
       } catch (err) { showFormError(f, err.message); }
@@ -1193,15 +1213,15 @@ function handInDialog(t, markDone) {
       const path = `/api/groups/${G.id}/tasks/${t.id}/evidence`;
       try {
         if (kind === 'link') {
-          if (!f.url.value.trim()) { showFormError(f, 'Paste a link to your work.'); f.url.focus(); return; }
-          await mutate(btn, 'POST', path, { kind, url: f.url.value, note: f.label.value });
+          if (!f.elements.url.value.trim()) { showFormError(f, 'Paste a link to your work.'); f.elements.url.focus(); return; }
+          await mutate(btn, 'POST', path, { kind, url: f.elements.url.value, note: f.elements.label.value });
         } else if (kind === 'file') {
           if (!file) { showFormError(f, 'Choose a file to attach.'); $('[data-ev-pick]', d).focus(); return; }
           const up = await withBusy(btn, () => uploadFile(file));
           await mutate(btn, 'POST', path, { kind, fileId: up.fileId });
         } else {
-          if (!f.note.value.trim()) { showFormError(f, 'Write a line about what you did.'); f.note.focus(); return; }
-          await mutate(btn, 'POST', path, { kind, note: f.note.value });
+          if (!f.elements.note.value.trim()) { showFormError(f, 'Write a line about what you did.'); f.elements.note.focus(); return; }
+          await mutate(btn, 'POST', path, { kind, note: f.elements.note.value });
         }
         await finish(btn);
         closeDialog();
@@ -1259,7 +1279,7 @@ function editGroupDialog() {
       e.preventDefault();
       try {
         await mutate($('button[type=submit]', f), 'PATCH', `/api/groups/${G.id}`, {
-          title: f.title.value, course: f.course.value, dueDate: f.dueDate.value || null, brief: f.brief.value,
+          title: f.elements.title.value, course: f.elements.course.value, dueDate: f.elements.dueDate.value || null, brief: f.elements.brief.value,
         });
         closeDialog(); toast('Saved.');
       } catch (err) { showFormError(f, err.message); }
@@ -1398,7 +1418,7 @@ function receiptText() {
     line,
   ];
   for (const r of S.rows) {
-    out.push(`${r.m.name}: ${r.done} pts done (${Math.round(r.share * 100)}%), ${r.tasksDone} tasks${r.claimed ? `, ${r.claimed} pts in progress` : ''}`);
+    out.push(`${r.m.name}: ${r.done} pts done (${Math.round(r.share * 100)}%), ${r.tasksDone} tasks${r.claimed ? `, ${pts(r.claimed)} in progress` : ''}`);
     for (const t of tasks.filter((x) => x.assigneeId === r.m.id)) {
       out.push(`  ${t.status === 'done' ? '[x]' : '[ ]'} ${t.title} (${pts(t.points)})`);
       for (const ev of t.evidence) out.push(`      ${ev.kind}: ${ev.kind === 'link' ? ev.url : ev.kind === 'file' ? `${location.origin}/files/${ev.fileId}` : ev.note}`);
@@ -1489,7 +1509,7 @@ async function makeCard(data) {
   rr(P.x, P.y, P.w, P.h, 26); x.fillStyle = '#fffdf6'; x.fill(); x.restore();
 
   x.save(); rr(P.x, P.y, P.w, P.h, 26); x.clip();
-  const band = 320;
+  const band = 360;
   x.strokeStyle = '#d3e3ef'; x.lineWidth = 2;
   for (let yy = P.y + band + 64; yy < P.y + P.h; yy += 46) { x.beginPath(); x.moveTo(P.x, yy); x.lineTo(P.x + P.w, yy); x.stroke(); }
   x.strokeStyle = '#e4626a'; x.lineWidth = 3;
@@ -1504,7 +1524,7 @@ async function makeCard(data) {
   x.restore();
 
   // Stuck-on name label
-  x.save(); x.translate(P.x + 60, P.y + 52); x.rotate(-0.03);
+  x.save(); x.translate(P.x + 60, P.y + 44); x.rotate(-0.03);
   x.fillStyle = 'rgba(0,0,0,.25)'; rr(4, 6, 330, 72, 12); x.fill();
   x.fillStyle = '#fffdf6'; rr(0, 0, 330, 72, 12); x.fill();
   x.strokeStyle = TEAL; x.lineWidth = 3; rr(5, 5, 320, 62, 9); x.stroke();
@@ -1515,7 +1535,9 @@ async function makeCard(data) {
   x.fillStyle = CREAM; x.textBaseline = 'alphabetic';
   x.font = `700 60px ${HAND}`;
   const titleLines = wrap(g.title, P.w - 120, 2);
-  titleLines.forEach((l, i) => x.fillText(l, P.x + 60, P.y + 196 + i * 64 - (titleLines.length - 1) * 40));
+  // Centre the title between the name label (ends ~y+120) and the meta line (~y+band-60).
+  const LH = 66, firstBase = P.y + 120 + (band - 180 - titleLines.length * LH) / 2 + 50;
+  titleLines.forEach((l, i) => x.fillText(l, P.x + 60, firstBase + i * LH));
   x.font = `400 28px ${BODY}`; x.fillStyle = 'rgba(244,240,226,.85)';
   const meta = [g.course, g.dueDate && `Due ${fmtDayYear.format(parseDay(g.dueDate))}`, plural(data.members.length, 'member')].filter(Boolean).join('  ·  ');
   x.fillText(fit(meta, `400 28px ${BODY}`, P.w - 120), P.x + 60, P.y + band - 34);
@@ -1545,9 +1567,9 @@ async function makeCard(data) {
 
   // One row per member
   const rows = [...S.rows].sort((a, b) => b.done - a.done || b.claimed - a.claimed);
-  const top = y + 74, bottom = P.y + P.h - 190;
+  const top = y + 74, bottom = P.y + P.h - 205;
   const rowH = Math.min(100, (bottom - top) / Math.max(rows.length, 1));
-  const nameSize = Math.round(Math.max(20, Math.min(34, rowH * 0.36)));
+  const nameSize = Math.round(Math.max(18, Math.min(34, rowH * 0.36)));
   const gsz = Math.round(Math.max(22, Math.min(46, rowH * 0.5)));
   const maxDone = Math.max(...rows.map((r) => r.done), 1);
   rows.forEach((r, i) => {
@@ -1557,13 +1579,13 @@ async function makeCard(data) {
     rr(left, cy - gsz / 2, gsz, gsz, 8); x.fillStyle = col; x.fill();
     shape(r.m.color, left + gsz / 2, cy, gsz * 0.62, '#1a1a1a');
     const nx = left + gsz + 18;
-    const stat = `${r.done} pts · ${Math.round(r.share * 100)}%`;
+    const stat = `${pts(r.done)} · ${Math.round(r.share * 100)}%`;
     x.font = `700 ${nameSize}px ${BODY}`;
     const statW = x.measureText(stat).width;
     x.fillStyle = INK; x.textBaseline = 'middle';
     x.fillText(fit(r.m.name, `700 ${nameSize}px ${BODY}`, right - nx - statW - 30), nx, cy);
     x.font = `700 ${nameSize}px ${BODY}`; x.textAlign = 'right'; x.fillText(stat, right, cy); x.textAlign = 'left';
-    const barY = cy + nameSize * 0.75, barH = Math.max(8, rowH * 0.16);
+    const barY = cy + nameSize * 0.75, barH = Math.max(5, rowH * 0.16);
     rr(nx, barY, right - nx, barH, barH / 2); x.fillStyle = '#ece6d6'; x.fill();
     if (r.done) { rr(nx, barY, Math.max(barH, ((right - nx) * r.done) / maxDone), barH, barH / 2); x.fillStyle = col; x.fill(); }
     x.textBaseline = 'alphabetic';

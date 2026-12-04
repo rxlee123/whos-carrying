@@ -1,0 +1,26 @@
+# Who's Carrying?
+
+Split a university group assignment fairly and keep an honest record of who did what.
+
+1. Paste or upload the brief (PDF, Word or text). AI splits it into tasks worth 1–8 effort points.
+2. Share one group link. Everyone picks their name, claims tasks, or hits **Fair split** to balance the points.
+3. Hand in each task with a link, file or note as evidence. Every change is timestamped in the change log.
+4. Open the **Receipt** to print it or save it as a PDF, send the lecturer a read-only link, or download the summary card (PNG).
+
+## Structure
+
+- `index.ts`: Bun server, REST API and static file serving
+- `src/db.ts`: SQLite schema (`bun:sqlite`)
+- `src/breakdown.ts`: brief → tasks prompt and parsing
+- `src/ai.ts`: model helper (Santai AI broker or the author's own key)
+- `src/files.ts`: uploads through the Santai file broker
+- `public/`: single-page client (`index.html`, `app.css`, `app.js`)
+
+## Run locally
+
+```sh
+bun install
+bun run dev
+```
+
+There are no accounts. Anyone with a group link can edit that group, and the `/r/…` receipt link is read-only.

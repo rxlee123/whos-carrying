@@ -219,6 +219,10 @@ async function runBreakdown(gid: string, req: Request) {
     );
     for (const task of result.tasks) insert.run(gid, task.title, task.description, task.phase, task.points, pos++, t);
     db.run('UPDATE groups SET brief = ?, summary = ? WHERE id = ?', [brief, result.summary || g.summary, gid]);
+    // A brief uploaded from the board (rather than at creation) is kept so the group can open the original.
+    const f = b.briefFile?.fileId &&
+      db.query<any, [string]>('SELECT * FROM files WHERE file_id = ? AND completed = 1').get(String(b.briefFile.fileId));
+    if (f) db.run('UPDATE groups SET brief_file_id = ?, brief_file_name = ? WHERE id = ?', [f.file_id, f.name, gid]);
     const total = result.tasks.reduce((s, x) => s + x.points, 0);
     log(gid, actor.id, 'ai', `${actor.name} had AI break down the brief — ${result.tasks.length} tasks, ${pts(total)}`);
     bump(gid);
