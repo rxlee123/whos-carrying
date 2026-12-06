@@ -46,7 +46,7 @@ type Group = {
   brief_file_id: string | null; brief_file_name: string | null; summary: string; rev: number;
   created_at: number; updated_at: number;
 };
-type Member = { id: number; group_id: string; name: string; color: number; created_at: number };
+type Member = { id: number; group_id: string; name: string; color: number; created_at: number; left_at: number | null };
 type Task = {
   id: number; group_id: string; title: string; description: string; phase: string; points: number;
   status: 'open' | 'done'; assignee_id: number | null; position: number; source: string;
@@ -54,7 +54,10 @@ type Task = {
 };
 
 const getGroup = (id: string) => db.query<Group, [string]>('SELECT * FROM groups WHERE id = ?').get(id);
-const getMembers = (gid: string) => db.query<Member, [string]>('SELECT * FROM members WHERE group_id = ? ORDER BY id').all(gid);
+const getMembers = (gid: string) =>
+  db.query<Member, [string]>('SELECT * FROM members WHERE group_id = ? AND left_at IS NULL ORDER BY id').all(gid);
+// Includes people who left, for naming them in logs and crediting their finished work.
+const getAllMembers = (gid: string) => db.query<Member, [string]>('SELECT * FROM members WHERE group_id = ? ORDER BY id').all(gid);
 const getTask = (gid: string, tid: number) =>
   db.query<Task, [number, string]>('SELECT * FROM tasks WHERE id = ? AND group_id = ?').get(tid, gid);
 
@@ -65,7 +68,7 @@ function requireGroup(gid: string) {
 }
 
 function requireMember(gid: string, mid: unknown, what = 'Pick who you are first.') {
-  const m = db.query<Member, [number, string]>('SELECT * FROM members WHERE id = ? AND group_id = ?').get(Number(mid), gid);
+  const m = db.query<Member, [number, string]>('SELECT * FROM members WHERE id = ? AND group_id = ? AND left_at IS NULL').get(Number(mid), gid);
   if (!m) throw new HttpError(400, what);
   return m;
 }
@@ -79,8 +82,11 @@ function log(gid: string, memberId: number | null, kind: string, text: string) {
 }
 
 function nextColor(gid: string) {
-  const used = new Set(getMembers(gid).map((m) => m.color));
-  for (let i = 0; i < MAX_MEMBERS; i++) if (!used.has(i)) return i;
+  const all = getAllMembers(gid);
+  // Prefer a colour nobody has had, so a former member's work stays distinct on the receipt.
+  for (const used of [new Set(all.map((m) => m.color)), new Set(all.filter((m) => !m.left_at).map((m) => m.color))]) {
+    for (let i = 0; i < MAX_MEMBERS; i++) if (!used.has(i)) return i;
+  }
   return 0;
 }
 
@@ -89,6 +95,13 @@ function addMember(gid: string, name: string) {
   if (members.length >= MAX_MEMBERS) throw new HttpError(400, `A group can have up to ${MAX_MEMBERS} members.`);
   if (members.some((m) => m.name.toLowerCase() === name.toLowerCase())) {
     throw new HttpError(409, `There's already a “${name}” in this group — pick that name, or add an initial.`);
+  }
+  // Someone rejoining under the same name gets their old label (and finished work) back.
+  const former = getAllMembers(gid).find((m) => m.left_at && m.name.toLowerCase() === name.toLowerCase());
+  if (former) {
+    const color = members.some((m) => m.color === former.color) ? nextColor(gid) : former.color;
+    db.run('UPDATE members SET left_at = NULL, color = ? WHERE id = ?', [color, former.id]);
+    return former.id;
   }
   const res = db.run('INSERT INTO members (group_id, name, color, created_at) VALUES (?, ?, ?, ?)', [gid, name, nextColor(gid), now()]);
   return Number(res.lastInsertRowid);
@@ -100,8 +113,11 @@ function nextPosition(gid: string) {
 }
 
 function state(g: Group, { readOnly = false } = {}) {
-  const members = getMembers(g.id);
+  const all = getAllMembers(g.id);
+  const members = all.filter((m) => !m.left_at);
   const tasks = db.query<Task, [string]>('SELECT * FROM tasks WHERE group_id = ? ORDER BY position, id').all(g.id);
+  const holders = new Set(tasks.map((t) => t.assignee_id));
+  const former = all.filter((m) => m.left_at && holders.has(m.id));
   const evidence = db.query<any, [string]>(
     `SELECT e.* FROM evidence e JOIN tasks t ON t.id = e.task_id WHERE t.group_id = ? ORDER BY e.id`,
   ).all(g.id);
@@ -131,6 +147,8 @@ function state(g: Group, { readOnly = false } = {}) {
       rev: g.rev, createdAt: g.created_at, updatedAt: g.updated_at,
     },
     members: members.map((m) => ({ id: m.id, name: m.name, color: m.color, createdAt: m.created_at })),
+    // People who left but still hold finished tasks, so the receipt keeps crediting them.
+    formerMembers: former.map((m) => ({ id: m.id, name: m.name, color: m.color, createdAt: m.created_at, leftAt: m.left_at })),
     tasks: tasks.map((t) => ({
       id: t.id, title: t.title, description: t.description, phase: t.phase, points: t.points,
       status: t.status, assigneeId: t.assignee_id, position: t.position, source: t.source,
@@ -288,6 +306,7 @@ function removeMember(gid: string, mid: number, actorId: unknown) {
   requireGroup(gid);
   const actor = requireMember(gid, actorId);
   const m = requireMember(gid, mid, 'That member is no longer in the group.');
+  if (actor.id === m.id) return leaveGroup(gid, m);
   const done = db.query<{ n: number }, [string, number]>(
     `SELECT COUNT(*) AS n FROM tasks WHERE group_id = ? AND assignee_id = ? AND status = 'done'`,
   ).get(gid, m.id)!.n;
@@ -296,9 +315,25 @@ function removeMember(gid: string, mid: number, actorId: unknown) {
   db.transaction(() => {
     const released = db.run(`UPDATE tasks SET assignee_id = NULL WHERE group_id = ? AND assignee_id = ?`, [gid, m.id]).changes;
     db.run('DELETE FROM members WHERE id = ?', [m.id]);
-    log(gid, actor.id === m.id ? null : actor.id, 'member',
-      (actor.id === m.id ? `${m.name} left the group` : `${actor.name} removed ${m.name}`) +
-      (released ? ` — ${released} task${released === 1 ? '' : 's'} back up for grabs` : ''));
+    log(gid, actor.id, 'member', `${actor.name} removed ${m.name}` + (released ? ` — ${released} task${released === 1 ? '' : 's'} back up for grabs` : ''));
+    bump(gid);
+  })();
+  return groupState(gid);
+}
+
+/** Leaving hands back unfinished tasks; finished ones stay credited to the leaver on the receipt. */
+function leaveGroup(gid: string, m: Member) {
+  db.transaction(() => {
+    const released = db.run(`UPDATE tasks SET assignee_id = NULL WHERE group_id = ? AND assignee_id = ? AND status = 'open'`, [gid, m.id]).changes;
+    const kept = db.query<{ n: number }, [string, number]>(
+      `SELECT COUNT(*) AS n FROM tasks WHERE group_id = ? AND assignee_id = ? AND status = 'done'`,
+    ).get(gid, m.id)!.n;
+    db.run('UPDATE members SET left_at = ? WHERE id = ?', [now(), m.id]);
+    const notes = [
+      released && `${released} task${released === 1 ? '' : 's'} back up for grabs`,
+      kept && `${kept} finished task${kept === 1 ? '' : 's'} stay${kept === 1 ? 's' : ''} on the receipt`,
+    ].filter(Boolean);
+    log(gid, m.id, 'member', `${m.name} left the group${notes.length ? ` — ${notes.join(', ')}` : ''}`);
     bump(gid);
   })();
   return groupState(gid);
@@ -334,7 +369,8 @@ async function updateTask(gid: string, tid: number, req: Request) {
   if (b.description !== undefined) next.description = str(b.description, 600);
   if (b.phase !== undefined) next.phase = oneLine(b.phase, 24);
   if (b.points !== undefined) next.points = snapPoints(b.points);
-  if (b.assigneeId !== undefined) {
+  // Leaving the holder unchanged is fine even if they've since left the group.
+  if (b.assigneeId !== undefined && !(b.assigneeId !== null && Number(b.assigneeId) === t.assignee_id)) {
     next.assignee_id = b.assigneeId === null ? null : requireMember(gid, b.assigneeId, 'That member is no longer in the group.').id;
   }
   if (b.status === 'done' || b.status === 'open') next.status = b.status;
@@ -342,7 +378,7 @@ async function updateTask(gid: string, tid: number, req: Request) {
   if (next.status === 'done' && next.assignee_id === null) next.assignee_id = actor.id;
   next.done_at = next.status === 'done' ? (t.status === 'done' ? t.done_at : now()) : null;
 
-  const names = new Map(getMembers(gid).map((m) => [m.id, m.name]));
+  const names = new Map(getAllMembers(gid).map((m) => [m.id, m.name]));
   const lines: [string, string][] = [];
   const edits: string[] = [];
   if (next.title !== t.title) edits.push(`renamed it from ${q(t.title)}`);
@@ -602,8 +638,8 @@ async function route(req: Request): Promise<Response> {
   if (m === 'GET' || m === 'HEAD') {
     const asset = await serveStatic(p);
     if (asset) return asset;
-    // App routes (/, /g/:id, /g/:id/receipt, /r/:id) all boot the same page.
-    if (p === '/' || /^\/(g|r)\/[a-z0-9]+(\/receipt)?\/?$/.test(p)) return indexHtml();
+    // App routes (/, /groups, /g/:id, /g/:id/receipt, /r/:id) all boot the same page.
+    if (p === '/' || p === '/groups' || /^\/(g|r)\/[a-z0-9]+(\/receipt)?\/?$/.test(p)) return indexHtml();
   }
   return new Response('Not found', { status: 404 });
 }

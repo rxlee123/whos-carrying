@@ -24,3 +24,5 @@ bun run dev
 ```
 
 There are no accounts. Anyone with a group link can edit that group, and the `/r/…` receipt link is read-only.
+
+Members can **Leave group** from the board. Their unfinished tasks go back up for grabs, while finished ones stay credited to them on the receipt (marked “left”). Rejoining with the same name restores their label. **Your groups** (`/groups`) lists every group opened on this device, six per page.

@@ -172,7 +172,8 @@ const glyph = (color) =>
 
 function nameLabel(m, { you = false, lg = false, tag = 'span', attrs = '' } = {}) {
   if (!m) return '<span class="name-label"><span class="nm">Someone</span></span>';
-  return `<${tag} class="name-label${lg ? ' is-lg' : ''}" style="--hl:${hl(m.color).hex}" ${attrs}>${glyph(m.color)}<span class="nm">${esc(m.name)}</span>${you ? '<span class="you">you</span>' : ''}</${tag}>`;
+  const tag2 = you ? 'you' : m.leftAt ? 'left' : '';
+  return `<${tag} class="name-label${lg ? ' is-lg' : ''}" style="--hl:${hl(m.color).hex}" ${attrs}>${glyph(m.color)}<span class="nm">${esc(m.name)}</span>${tag2 ? `<span class="you">${tag2}</span>` : ''}</${tag}>`;
 }
 
 /* ==========================================================================
@@ -183,7 +184,9 @@ function computeStats(data) {
   const { members, tasks } = data;
   const total = sum(tasks, (t) => t.points);
   const done = sum(tasks.filter((t) => t.status === 'done'), (t) => t.points);
-  const per = new Map(members.map((m) => [m.id, { m, done: 0, claimed: 0, tasksDone: 0, tasksOpen: 0, evidence: 0, missing: 0 }]));
+  // People who left keep a row for the work they finished; fair share is only split among current members.
+  const everyone = [...members, ...(data.formerMembers ?? [])];
+  const per = new Map(everyone.map((m) => [m.id, { m, done: 0, claimed: 0, tasksDone: 0, tasksOpen: 0, evidence: 0, missing: 0 }]));
   for (const t of tasks) {
     const p = t.assigneeId && per.get(t.assigneeId);
     if (!p) continue;
@@ -409,12 +412,14 @@ function route() {
   if ((m = p.match(/^\/g\/([a-z0-9]+)\/receipt$/))) return showReceipt({ gid: m[1] });
   if ((m = p.match(/^\/g\/([a-z0-9]+)$/))) return showGroup(m[1]);
   if ((m = p.match(/^\/r\/([a-z0-9]+)$/))) return showReceipt({ rid: m[1] });
+  if (p === '/groups') return showMyGroups();
   return showHome();
 }
 function navigate(path) {
   history.pushState({}, '', path);
   route();
-  window.scrollTo(0, 0);
+  const target = location.hash && document.getElementById(location.hash.slice(1));
+  if (target) target.scrollIntoView(); else window.scrollTo(0, 0);
   main.focus({ preventScroll: true });
 }
 document.addEventListener('click', (e) => {
@@ -431,11 +436,25 @@ function resetHandlers() { main.onclick = null; main.onsubmit = null; main.oninp
    Home
    ========================================================================== */
 
+const MAX_RECENT = 60;
+const GROUPS_PER_PAGE = 6;
+
+function recentItem(r) {
+  const due = dueInfo(r.dueDate);
+  return `<li><a class="paper" href="/g/${esc(r.id)}" data-link>
+    <span><span class="recent-title">${esc(r.title)}</span><br><span class="recent-meta">${esc(r.course || 'No course code')}${due ? ` · ${esc(due.text)}` : ''}</span></span>
+    ${icon('back', 'flip')}</a></li>`;
+}
+
+function forgetRecent(gid) {
+  store.set('wc:recent', store.get('wc:recent', []).filter((r) => r.id !== gid));
+}
+
 function rememberRecent(g) {
   if (!g?.id) return;
   const list = store.get('wc:recent', []).filter((r) => r.id !== g.id);
   list.unshift({ id: g.id, title: g.title, course: g.course, dueDate: g.dueDate, at: Date.now() });
-  store.set('wc:recent', list.slice(0, 8));
+  store.set('wc:recent', list.slice(0, MAX_RECENT));
 }
 
 function sampleReceipt() {
@@ -498,13 +517,11 @@ function showHome() {
 
   ${recents.length ? `
   <section class="recent" aria-labelledby="recentTitle">
-    <div class="section-head"><h2 class="section-title" id="recentTitle">${icon('history')}Your groups</h2></div>
-    <ul class="recent-list">${recents.map((r) => {
-      const due = dueInfo(r.dueDate);
-      return `<li><a class="paper" href="/g/${esc(r.id)}" data-link>
-        <span><span class="recent-title">${esc(r.title)}</span><br><span class="recent-meta">${esc(r.course || 'No course code')}${due ? ` · ${esc(due.text)}` : ''}</span></span>
-        ${icon('back', 'flip')}</a></li>`;
-    }).join('')}</ul>
+    <div class="section-head">
+      <h2 class="section-title" id="recentTitle">${icon('history')}Your groups</h2>
+      ${recents.length > 1 ? `<a class="btn btn-sm" href="/groups" data-link>See all ${recents.length}</a>` : ''}
+    </div>
+    <ul class="recent-list">${recentItem(recents[0])}</ul>
   </section>` : ''}
 
   <section class="new-group" id="new" aria-labelledby="newTitle">
@@ -588,6 +605,41 @@ function showHome() {
 }
 
 /* ==========================================================================
+   Your groups (every group opened on this device, paged)
+   ========================================================================== */
+
+function showMyGroups() {
+  viewToken++;
+  resetHandlers();
+  document.title = "Your groups — Who's Carrying?";
+  const all = store.get('wc:recent', []);
+  const pages = Math.max(1, Math.ceil(all.length / GROUPS_PER_PAGE));
+  const want = Number(new URLSearchParams(location.search).get('page')) || 1;
+  const page = Math.min(Math.max(1, Math.floor(want)), pages);
+  const slice = all.slice((page - 1) * GROUPS_PER_PAGE, page * GROUPS_PER_PAGE);
+  const pageLink = (n, label, rel) => n < 1 || n > pages
+    ? `<span class="btn btn-sm" aria-disabled="true">${label}</span>`
+    : `<a class="btn btn-sm" href="/groups${n > 1 ? `?page=${n}` : ''}" data-link rel="${rel}">${label}</a>`;
+
+  main.innerHTML = `
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/" data-link class="btn-ghost">${icon('back')}Home</a></nav>
+  <section class="recent my-groups" aria-labelledby="groupsTitle">
+    <div class="section-head">
+      <h1 class="section-title" id="groupsTitle">${icon('history')}Your groups</h1>
+      <a class="btn btn-sm btn-primary" href="/#new" data-link>${icon('plus')}Start a group</a>
+    </div>
+    <p class="muted tiny">Groups you've opened on this device, newest first. Leaving a group removes it from this list.</p>
+    ${all.length ? `<ul class="recent-list">${slice.map(recentItem).join('')}</ul>
+    ${pages > 1 ? `<nav class="pager" aria-label="Pages">
+      ${pageLink(page - 1, `${icon('back')}Newer`, 'prev')}
+      <span class="pager-pos" aria-current="page">Page ${page} of ${pages}</span>
+      ${pageLink(page + 1, `Older${icon('back', 'flip')}`, 'next')}
+    </nav>` : ''}`
+    : `<div class="paper empty"><h3>No groups here yet</h3><p>Open a group link or start a new one and it'll show up here.</p></div>`}
+  </section>`;
+}
+
+/* ==========================================================================
    Group board
    ========================================================================== */
 
@@ -596,7 +648,7 @@ const G = {
   active: false, stale: false, briefDraft: '', briefState: null,
 };
 const meMember = () => G.data?.members.find((m) => m.id === G.me) || null;
-const memberById = (id) => G.data?.members.find((m) => m.id === id) || null;
+const memberById = (id) => G.data?.members.find((m) => m.id === id) || G.data?.formerMembers?.find((m) => m.id === id) || null;
 
 function setMe(id) {
   G.me = id;
@@ -725,7 +777,7 @@ function renderBoard() {
     </div>
     ${group.summary ? `<p class="summary-line"><strong>The job:</strong> ${esc(group.summary)}</p>` : ''}
     ${me
-      ? `<div class="whoami"><span>You're</span>${nameLabel(me)}<button type="button" class="btn-ghost" data-action="whoami" data-key="whoami">Not you?</button></div>`
+      ? `<div class="whoami"><span>You're</span>${nameLabel(me)}<button type="button" class="btn-ghost" data-action="whoami" data-key="whoami">Not you?</button><button type="button" class="btn-ghost leave-link" data-action="leave" data-key="leave">Leave group</button></div>`
       : `<div class="whoami"><span>Pick your name to claim tasks.</span><button type="button" class="btn btn-sm btn-primary" data-action="whoami" data-key="whoami">Who are you?</button></div>`}
     <div class="progress">
       <div class="progress-top">
@@ -763,7 +815,7 @@ function renderBoard() {
           ${members.length < MAX_MEMBERS ? `<button type="button" class="btn-ghost" data-action="add-member" data-key="add-member">${icon('plus')}Add</button>` : ''}
         </div>
         <ul class="members">
-          ${S.rows.map((r) => {
+          ${S.rows.filter((r) => !r.m.leftAt).map((r) => {
             const v = verdict(r, S.fair);
             return `<li class="member-row" style="--hl:${hl(r.m.color).hex}">
               <div class="member-top">
@@ -896,6 +948,7 @@ async function onBoardClick(e) {
   if (a === 'filter') { G.filter = el.dataset.filter; renderBoard(); return; }
   if (a === 'share') return shareGroup();
   if (a === 'whoami') return askWhoAmI();
+  if (a === 'leave') return requireMe() && leaveDialog();
   if (a === 'edit-group') return requireMe() && editGroupDialog();
   if (a === 'add-member') return addMemberDialog();
   if (a === 'member') return requireMe() && memberDialog(memberById(id));
@@ -1052,6 +1105,7 @@ function memberDialog(m) {
     });
     $('[data-thisisme]', d)?.addEventListener('click', () => { setMe(m.id); closeDialog(); renderBoard(); toast(`You're now ${m.name} on this device.`); });
     $('[data-remove]', d).addEventListener('click', async (e) => {
+      if (isMe) return leaveDialog();
       const btn = e.currentTarget;
       if (btn.dataset.confirm !== '1') {
         btn.dataset.confirm = '1';
@@ -1060,10 +1114,35 @@ function memberDialog(m) {
       }
       try {
         await mutate(btn, 'DELETE', `/api/groups/${G.id}/members/${m.id}`);
-        if (isMe) { setMe(null); renderBoard(); }
         closeDialog();
-        toast(`${m.name} ${isMe ? 'left' : 'was removed'}. Their unfinished tasks are up for grabs.`);
+        toast(`${m.name} was removed. Their unfinished tasks are up for grabs.`);
       } catch (err) { showFormError(f, err.message); }
+    });
+  });
+}
+
+function leaveDialog() {
+  const me = meMember();
+  if (!me) return;
+  const mine = G.data.tasks.filter((t) => t.assigneeId === me.id);
+  const open = mine.filter((t) => t.status !== 'done'), done = mine.filter((t) => t.status === 'done');
+  openDialog(`
+    ${sheetHead('Leave this group?')}
+    <ul class="leave-list">
+      <li>${open.length ? `Your ${plural(open.length, 'unfinished task')} (${pts(sum(open, (t) => t.points))}) will go back up for grabs.` : 'You have no unfinished tasks to hand back.'}</li>
+      ${done.length ? `<li>Your ${plural(done.length, 'finished task')} (${pts(sum(done, (t) => t.points))}) ${done.length === 1 ? 'stays' : 'stay'} credited to you on the receipt.</li>` : ''}
+      <li>The change log records that you left. To come back, open the group link again and add yourself with the same name.</li>
+    </ul>
+    ${formError()}
+    <div class="sheet-actions"><div class="right"><button type="button" class="btn" data-close autofocus>Stay</button><button type="button" class="btn btn-danger" data-go>Leave group</button></div></div>`, (d) => {
+    $('[data-go]', d).addEventListener('click', async (e) => {
+      try {
+        await mutate(e.currentTarget, 'DELETE', `/api/groups/${G.id}/members/${me.id}`);
+      } catch (err) { return showFormError(d, err.message); }
+      setMe(null);
+      forgetRecent(G.id);
+      navigate('/');
+      toast(`You left “${G.data?.group.title ?? 'the group'}”.`);
     });
   });
 }
@@ -1095,6 +1174,7 @@ function taskDialog(t) {
         <div class="field"><label for="td-who">Who's on it?</label>
           <select id="td-who" name="assignee">
             <option value="">Up for grabs</option>
+            ${(() => { const f = v.assigneeId && G.data.formerMembers?.find((m) => m.id === v.assigneeId); return f ? `<option value="${f.id}" selected>${esc(f.name)} (left)</option>` : ''; })()}
             ${members.map((m) => `<option value="${m.id}" ${v.assigneeId === m.id ? 'selected' : ''}>${esc(m.name)}${m.id === G.me ? ' (you)' : ''}</option>`).join('')}
           </select></div>
       </div>
@@ -1583,7 +1663,7 @@ async function makeCard(data) {
     x.font = `700 ${nameSize}px ${BODY}`;
     const statW = x.measureText(stat).width;
     x.fillStyle = INK; x.textBaseline = 'middle';
-    x.fillText(fit(r.m.name, `700 ${nameSize}px ${BODY}`, right - nx - statW - 30), nx, cy);
+    x.fillText(fit(r.m.leftAt ? `${r.m.name} (left)` : r.m.name, `700 ${nameSize}px ${BODY}`, right - nx - statW - 30), nx, cy);
     x.font = `700 ${nameSize}px ${BODY}`; x.textAlign = 'right'; x.fillText(stat, right, cy); x.textAlign = 'left';
     const barY = cy + nameSize * 0.75, barH = Math.max(5, rowH * 0.16);
     rr(nx, barY, right - nx, barH, barH / 2); x.fillStyle = '#ece6d6'; x.fill();

@@ -84,3 +84,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_evidence_task ON evidence(task_id);
   CREATE INDEX IF NOT EXISTS idx_activity_group ON activity(group_id, id);
 `);
+
+// Members who leave are kept (with left_at set) so their finished work stays on the receipt.
+if (!db.query<{ name: string }, []>('PRAGMA table_info(members)').all().some((c) => c.name === 'left_at')) {
+  db.exec('ALTER TABLE members ADD COLUMN left_at INTEGER');
+}

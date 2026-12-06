@@ -443,6 +443,11 @@ main:focus { outline: none; }
 .recent-list a:hover .recent-title { text-decoration: underline; }
 .recent-title { font-weight: 700; }
 .recent-meta { font-size: .875rem; color: var(--ink-soft); }
+.my-groups { margin-top: 0; }
+.my-groups h1.section-title { font-size: clamp(1.6rem, 5vw, 2.1rem); }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-top: 1.25rem; }
+.pager-pos { font: .9rem var(--mono); color: var(--ink-soft); }
+.pager [aria-disabled="true"] { opacity: .45; pointer-events: none; box-shadow: none; }
 
 /* ---------- Group page ---------- */
 
@@ -568,6 +573,8 @@ main:focus { outline: none; }
   background: color-mix(in srgb, var(--cta) 30%, var(--paper));
   border: 2px solid var(--edge); border-radius: 12px; padding: .55rem .75rem;
 }
+.whoami .leave-link { margin-left: auto; color: var(--ink-soft); }
+.leave-list { margin: 0 0 1rem; padding-left: 1.2rem; display: grid; gap: .45rem; line-height: 1.5; }
 
 /* ---------- Dialog ---------- */
 
