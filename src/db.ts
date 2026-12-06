@@ -89,3 +89,8 @@ db.exec(`
 if (!db.query<{ name: string }, []>('PRAGMA table_info(members)').all().some((c) => c.name === 'left_at')) {
   db.exec('ALTER TABLE members ADD COLUMN left_at INTEGER');
 }
+
+// Demo groups from "Try a sample assignment" are flagged so the board can show a guide and old ones can be cleared.
+if (!db.query<{ name: string }, []>('PRAGMA table_info(groups)').all().some((c) => c.name === 'is_sample')) {
+  db.exec('ALTER TABLE groups ADD COLUMN is_sample INTEGER NOT NULL DEFAULT 0');
+}

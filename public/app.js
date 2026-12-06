@@ -37,31 +37,6 @@ const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs
 const PDFJS_WORKER = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
 const MAMMOTH = 'https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js';
 
-const SAMPLE = {
-  title: 'Marketing Strategy Report & Pitch',
-  course: 'BUS2003',
-  teammates: 'Ben, Chen, Dev',
-  brief: `BUS2003 Marketing Strategy — Group Assignment 2 (30%)
-
-Task: In groups of 4, develop a marketing strategy for a real local small business of your choice (e.g. a café, bike shop or tuition centre). You must interview the business owner for at least 20 minutes.
-
-Deliverables
-1. Written report (3,000 words ± 10%, excluding references and appendices), including:
-   • Executive summary (max 250 words)
-   • Situation analysis using PESTLE and SWOT
-   • Competitor analysis of at least three direct competitors
-   • Findings from a primary customer survey (minimum 30 respondents) with at least two charts
-   • Segmentation, targeting and positioning (STP)
-   • Recommended 7Ps marketing mix
-   • 6-month implementation timeline and budget (max $5,000)
-2. 10-minute group presentation in Week 12 — every member must speak.
-3. Peer evaluation form — submitted individually after the presentation.
-
-Formatting: APA 7th referencing with at least 12 credible sources (6 must be academic journal articles). Submit one PDF per group via the LMS by 11:59 pm Friday of Week 11. Late submissions lose 10% per day.
-
-Marking: Analysis 30% · Recommendations 25% · Research & evidence 20% · Presentation 15% · Writing & referencing 10%`,
-};
-
 /* ==========================================================================
    Small utilities
    ========================================================================== */
@@ -412,6 +387,7 @@ function route() {
   if ((m = p.match(/^\/g\/([a-z0-9]+)\/receipt$/))) return showReceipt({ gid: m[1] });
   if ((m = p.match(/^\/g\/([a-z0-9]+)$/))) return showGroup(m[1]);
   if ((m = p.match(/^\/r\/([a-z0-9]+)$/))) return showReceipt({ rid: m[1] });
+  if (p === '/new') return showNew();
   if (p === '/groups') return showMyGroups();
   return showHome();
 }
@@ -442,7 +418,7 @@ const GROUPS_PER_PAGE = 6;
 function recentItem(r) {
   const due = dueInfo(r.dueDate);
   return `<li><a class="paper" href="/g/${esc(r.id)}" data-link>
-    <span><span class="recent-title">${esc(r.title)}</span><br><span class="recent-meta">${esc(r.course || 'No course code')}${due ? ` · ${esc(due.text)}` : ''}</span></span>
+    <span><span class="recent-title">${esc(r.title)}</span>${r.sample ? ' <span class="sample-pill">Sample</span>' : ''}<br><span class="recent-meta">${esc(r.course || 'No course code')}${due ? ` · ${esc(due.text)}` : ''}</span></span>
     ${icon('back', 'flip')}</a></li>`;
 }
 
@@ -452,8 +428,9 @@ function forgetRecent(gid) {
 
 function rememberRecent(g) {
   if (!g?.id) return;
-  const list = store.get('wc:recent', []).filter((r) => r.id !== g.id);
-  list.unshift({ id: g.id, title: g.title, course: g.course, dueDate: g.dueDate, at: Date.now() });
+  // Only the latest sample is kept, so trying the demo a few times doesn't bury real groups.
+  const list = store.get('wc:recent', []).filter((r) => r.id !== g.id && !(g.isSample && r.sample));
+  list.unshift({ id: g.id, title: g.title, course: g.course, dueDate: g.dueDate, sample: g.isSample || undefined, at: Date.now() });
   store.set('wc:recent', list.slice(0, MAX_RECENT));
 }
 
@@ -484,6 +461,16 @@ function sampleReceipt() {
   </div>`;
 }
 
+async function startSample(btn) {
+  await withBusy(btn, async () => {
+    try {
+      const r = await api('POST', '/api/sample');
+      store.set(`wc:me:${r.groupId}`, r.memberId);
+      navigate(`/g/${r.groupId}`);
+    } catch (err) { toast(err.message, 'error'); }
+  });
+}
+
 function showHome() {
   viewToken++;
   resetHandlers();
@@ -498,7 +485,7 @@ function showHome() {
       <h1 id="heroTitle">Who's <span class="hl">Carrying?</span></h1>
       <p class="lede">Drop in your group assignment brief. AI splits it into tasks with effort points, everyone claims their share from one link, and you get a receipt of who actually did what.</p>
       <div class="btn-row">
-        <a href="#new" class="btn btn-primary btn-lg" data-action="start">${icon('sparkle')}Start a group</a>
+        <a href="/new" class="btn btn-primary btn-lg" data-link>${icon('sparkle')}Start a group</a>
         <button type="button" class="btn btn-lg tutorial" data-action="sample">Try a sample assignment</button>
       </div>
       <p class="hero-note">${icon('check')}No sign-up. One link for the whole group.</p>
@@ -507,12 +494,6 @@ function showHome() {
       <span class="sample-tag" aria-hidden="true">Sample</span>
       ${sampleReceipt()}
     </div>
-  </section>
-
-  <section class="steps tutorial" aria-label="How it works">
-    ${step(1, 'Drop in the brief', 'Paste it or upload the PDF or Word file. AI breaks it into tasks worth 1–8 effort points.')}
-    ${step(2, 'Share &amp; claim', 'Send one link to the group chat. Everyone claims tasks — or hit Fair split to balance the points.')}
-    ${step(3, 'Hand in the receipt', 'Attach links, files or notes as you finish. Print the receipt for peer evaluation and share the summary card.')}
   </section>
 
   ${recents.length ? `
@@ -524,10 +505,36 @@ function showHome() {
     <ul class="recent-list">${recentItem(recents[0])}</ul>
   </section>` : ''}
 
-  <section class="new-group" id="new" aria-labelledby="newTitle">
+  <section class="steps tutorial" aria-label="How it works">
+    ${step(1, 'Drop in the brief', 'Paste it or upload the PDF or Word file. AI breaks it into tasks worth 1–8 effort points.')}
+    ${step(2, 'Share &amp; claim', 'Send one link to the group chat. Everyone claims tasks — or hit Fair split to balance the points.')}
+    ${step(3, 'Hand in the receipt', 'Attach links, files or notes as you finish. Print the receipt for peer evaluation and share the summary card.')}
+  </section>`;
+
+  main.onclick = (e) => {
+    const a = e.target.closest('[data-action="sample"]');
+    if (a) startSample(a);
+  };
+}
+
+/* ==========================================================================
+   New group
+   ========================================================================== */
+
+function showNew() {
+  viewToken++;
+  resetHandlers();
+  document.title = "Start a group — Who's Carrying?";
+
+  main.innerHTML = `
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/" data-link class="btn-ghost">${icon('back')}Home</a></nav>
+  <section class="new-group" aria-labelledby="newTitle">
+    <div class="new-head">
+      <h1 id="newTitle">Start a group</h1>
+      <p class="muted">Takes a minute. Everything can be changed later.
+        <span class="tutorial">Just looking? <button type="button" class="btn-ghost inline-link" data-action="sample">Try a sample assignment</button></span></p>
+    </div>
     <div class="paper">
-      <h2 id="newTitle">New group assignment</h2>
-      <p class="muted" style="margin:0">Takes a minute. Everything can be changed later.</p>
       <form id="newForm" class="form-stack" novalidate>
         <div class="grid-2">
           <div class="field"><label for="n-title">Assignment title</label>
@@ -558,24 +565,8 @@ function showHome() {
   const brief = wireBrief(form);
 
   main.onclick = (e) => {
-    const a = e.target.closest('[data-action]');
-    if (!a) return;
-    if (a.dataset.action === 'start') {
-      e.preventDefault();
-      $('#new').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      $('#n-title').focus({ preventScroll: true });
-    }
-    if (a.dataset.action === 'sample') {
-      const due = new Date(); due.setDate(due.getDate() + 21);
-      form.elements.title.value = SAMPLE.title;
-      form.elements.course.value = SAMPLE.course;
-      form.elements.teammates.value = SAMPLE.teammates;
-      form.elements.brief.value = SAMPLE.brief;
-      form.elements.dueDate.value = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`;
-      $('#new').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      form.elements.creatorName.focus({ preventScroll: true });
-      toast('Sample loaded — add your name, then hit Break it down.');
-    }
+    const a = e.target.closest('[data-action="sample"]');
+    if (a) startSample(a);
   };
 
   form.addEventListener('submit', async (e) => {
@@ -626,7 +617,7 @@ function showMyGroups() {
   <section class="recent my-groups" aria-labelledby="groupsTitle">
     <div class="section-head">
       <h1 class="section-title" id="groupsTitle">${icon('history')}Your groups</h1>
-      <a class="btn btn-sm btn-primary" href="/#new" data-link>${icon('plus')}Start a group</a>
+      <a class="btn btn-sm btn-primary" href="/new" data-link>${icon('plus')}Start a group</a>
     </div>
     <p class="muted tiny">Groups you've opened on this device, newest first. Leaving a group removes it from this list.</p>
     ${all.length ? `<ul class="recent-list">${slice.map(recentItem).join('')}</ul>
@@ -656,7 +647,7 @@ function setMe(id) {
 }
 
 function notFound(msg) {
-  return `<section class="paper empty"><h3>Hmm, that page is blank</h3><p>${esc(msg)}</p><div class="btn-row"><a class="btn btn-primary" href="/" data-link>Start a new group</a></div></section>`;
+  return `<section class="paper empty"><h3>Hmm, that page is blank</h3><p>${esc(msg)}</p><div class="btn-row"><a class="btn btn-primary" href="/new" data-link>Start a new group</a></div></section>`;
 }
 const skeleton = () => `<div class="skeleton" aria-busy="true" aria-label="Loading">${'<div class="paper skel-card"></div>'.repeat(3)}</div>`;
 
@@ -768,7 +759,7 @@ function renderBoard() {
   <section class="paper group-head" aria-labelledby="groupTitle">
     <div>
       ${group.course ? `<div class="course">${esc(group.course)}</div>` : ''}
-      <h1 id="groupTitle">${esc(group.title)}</h1>
+      <h1 id="groupTitle">${esc(group.title)}${group.isSample ? ' <span class="sample-pill">Sample</span>' : ''}</h1>
     </div>
     <div class="group-meta">
       ${due ? `<span class="${due.soon ? 'due-soon' : ''}">${icon('clock')}${esc(due.text)}</span>` : ''}
@@ -792,6 +783,8 @@ function renderBoard() {
       <button type="button" class="btn" data-action="edit-group" data-key="edit-group">${icon('edit')}Edit details</button>
     </div>
   </section>
+
+  ${group.isSample ? sampleGuide(group, me) : ''}
 
   <div class="board">
     <section aria-labelledby="tasksTitle">
@@ -859,6 +852,22 @@ function renderBoard() {
     $('textarea', briefForm).value = G.briefDraft;
     wireBrief(briefForm, G.briefState);
   }
+}
+
+// Shown only on demo groups from "Try a sample assignment".
+function sampleGuide(group, me) {
+  const firstMate = G.data.members.find((m) => m.id !== me?.id);
+  return `
+  <section class="paper sample-guide" aria-labelledby="guideTitle">
+    <h2 class="section-title" id="guideTitle">${icon('sparkle')}Try it out</h2>
+    <p class="muted">This is a demo group${me ? `, and you're playing ${nameLabel(me)}` : ''}. Nothing here is real, and it's cleared after a week.</p>
+    <ol class="sample-steps">
+      <li>Press <button type="button" class="btn-ghost inline-link" data-action="fair" data-key="guide-fair">Fair split</button> to share the open tasks out evenly.</li>
+      <li>Claim a task, then <strong>Hand in</strong> with a note.${firstMate ? ` Use <button type="button" class="btn-ghost inline-link" data-action="whoami" data-key="guide-whoami">Not you?</button> to see the board as ${esc(firstMate.name)}.` : ''}</li>
+      <li>Open the <a href="/g/${group.id}/receipt" data-link>Receipt</a> to see who did what.</li>
+    </ol>
+    <a class="btn btn-sm btn-primary" href="/new" data-link>${icon('plus')}Start your own group</a>
+  </section>`;
 }
 
 function tasksSection(visible, me) {

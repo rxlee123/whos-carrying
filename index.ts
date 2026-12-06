@@ -1,4 +1,5 @@
 import { db } from './src/db';
+import { SAMPLE_GROUP } from './src/sample';
 import { breakdownBrief, BreakdownParseError, snapPoints } from './src/breakdown';
 import { isAiRefusal } from './src/ai';
 import {
@@ -44,7 +45,7 @@ function validDate(v: unknown): string | null {
 type Group = {
   id: string; receipt_id: string; title: string; course: string; due_date: string | null; brief: string;
   brief_file_id: string | null; brief_file_name: string | null; summary: string; rev: number;
-  created_at: number; updated_at: number;
+  is_sample: number; created_at: number; updated_at: number;
 };
 type Member = { id: number; group_id: string; name: string; color: number; created_at: number; left_at: number | null };
 type Task = {
@@ -144,7 +145,7 @@ function state(g: Group, { readOnly = false } = {}) {
       title: g.title, course: g.course, dueDate: g.due_date, summary: g.summary,
       brief: readOnly ? '' : g.brief,
       briefFile: g.brief_file_id ? { fileId: g.brief_file_id, name: g.brief_file_name } : null,
-      rev: g.rev, createdAt: g.created_at, updatedAt: g.updated_at,
+      rev: g.rev, isSample: Boolean(g.is_sample), createdAt: g.created_at, updatedAt: g.updated_at,
     },
     members: members.map((m) => ({ id: m.id, name: m.name, color: m.color, createdAt: m.created_at })),
     // People who left but still hold finished tasks, so the receipt keeps crediting them.
@@ -200,6 +201,69 @@ async function createGroup(req: Request) {
   })();
 
   return json({ groupId: id, memberId }, 201);
+}
+
+const SAMPLE_TTL = 7 * 24 * 60 * 60 * 1000;
+const DAY = 24 * 60 * 60 * 1000;
+
+/** "Try a sample assignment": a ready-made group with some work already claimed and done. */
+function createSample() {
+  // Samples are throwaway; clear ones nobody has touched in a week.
+  db.run('DELETE FROM groups WHERE is_sample = 1 AND updated_at < ?', [now() - SAMPLE_TTL]);
+  const S = SAMPLE_GROUP;
+  const id = newId(10);
+  const t = now();
+  const due = new Date(t + S.dueInDays * DAY).toISOString().slice(0, 10);
+  // Back-date the history so the change log reads like a group that started two days ago.
+  let clock = t - 2 * DAY;
+  const tick = (mins: number) => (clock += mins * 60 * 1000);
+  const at = (ms: number, mid: number | null, kind: string, text: string) =>
+    db.run('INSERT INTO activity (group_id, member_id, kind, text, created_at) VALUES (?, ?, ?, ?, ?)', [id, mid, kind, text, ms]);
+
+  let youId = 0;
+  db.transaction(() => {
+    db.run(
+      `INSERT INTO groups (id, receipt_id, title, course, due_date, brief, summary, is_sample, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      [id, newId(12), S.title, S.course, due, S.brief, S.summary, clock, t],
+    );
+    const ids = new Map<string, number>();
+    S.members.forEach((name, i) => {
+      const r = db.run('INSERT INTO members (group_id, name, color, created_at) VALUES (?, ?, ?, ?)', [id, name, i, clock]);
+      ids.set(name, Number(r.lastInsertRowid));
+    });
+    youId = ids.get(S.you)!;
+    const [lead, ...rest] = S.members;
+    const leadId = ids.get(lead)!;
+    at(clock, leadId, 'created', `${lead} started the group`);
+    at(tick(1), leadId, 'member', `${lead} added ${rest.join(', ')}`);
+    const total = S.tasks.reduce((s, x) => s + x.points, 0);
+    at(tick(3), null, 'task', `Sample tasks loaded — ${S.tasks.length} tasks, ${pts(total)}`);
+
+    const insert = db.prepare(
+      `INSERT INTO tasks (group_id, title, description, phase, points, status, assignee_id, position, source, created_at, done_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`,
+    );
+    const created = clock;
+    const taskIds = S.tasks.map((x, i) =>
+      Number(insert.run(id, x.title, x.description, x.phase, x.points, 'open', null, i + 1, created, null).lastInsertRowid));
+    // Claims first, then hand-ins, so the log tells the story in order.
+    S.tasks.forEach((x, i) => {
+      if (!x.by) return;
+      db.run('UPDATE tasks SET assignee_id = ? WHERE id = ?', [ids.get(x.by)!, taskIds[i]]);
+      at(tick(47), ids.get(x.by)!, 'claim', `${x.by} claimed ${q(x.title)} (${pts(x.points)})`);
+    });
+    S.tasks.forEach((x, i) => {
+      if (!x.done || !x.by) return;
+      const mid = ids.get(x.by)!;
+      const doneAt = tick(9 * 60);
+      db.run(`UPDATE tasks SET status = 'done', done_at = ? WHERE id = ?`, [doneAt, taskIds[i]]);
+      db.run('INSERT INTO evidence (task_id, member_id, kind, note, created_at) VALUES (?, ?, ?, ?, ?)', [taskIds[i], mid, 'note', x.note ?? '', doneAt]);
+      at(doneAt, mid, 'evidence', `${x.by} attached a note to ${q(x.title)}`);
+      at(tick(1), mid, 'done', `${x.by} marked ${q(x.title)} done (+${pts(x.points)})`);
+    });
+  })();
+  return json({ groupId: id, memberId: youId }, 201);
 }
 
 async function runBreakdown(gid: string, req: Request) {
@@ -592,6 +656,7 @@ async function route(req: Request): Promise<Response> {
   if (p.startsWith('/api/')) {
     if (p === '/api/health') return json({ ok: true });
     if (p === '/api/groups' && m === 'POST') return createGroup(req);
+    if (p === '/api/sample' && m === 'POST') return createSample();
     if (p === '/api/uploads' && m === 'POST') return beginUpload(req);
     if ((r = p.match(/^\/api\/uploads\/([^/]+)\/complete$/)) && m === 'POST') return finishUpload(decodeURIComponent(r[1]));
 
@@ -638,8 +703,8 @@ async function route(req: Request): Promise<Response> {
   if (m === 'GET' || m === 'HEAD') {
     const asset = await serveStatic(p);
     if (asset) return asset;
-    // App routes (/, /groups, /g/:id, /g/:id/receipt, /r/:id) all boot the same page.
-    if (p === '/' || p === '/groups' || /^\/(g|r)\/[a-z0-9]+(\/receipt)?\/?$/.test(p)) return indexHtml();
+    // App routes (/, /new, /groups, /g/:id, /g/:id/receipt, /r/:id) all boot the same page.
+    if (p === '/' || p === '/new' || p === '/groups' || /^\/(g|r)\/[a-z0-9]+(\/receipt)?\/?$/.test(p)) return indexHtml();
   }
   return new Response('Not found', { status: 404 });
 }
