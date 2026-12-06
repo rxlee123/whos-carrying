@@ -31,7 +31,8 @@ export async function complete(system: string, messages: Turn[], maxTokens = 102
     msg = await new Anthropic({ apiKey: key }).messages.create({ model: OWN_KEY_MODEL, max_tokens, system, messages });
   } else {
     if (!BROKER || !TOKEN) throw new AiUnavailable('Santai AI is not configured for this app (SANTAI_AI_BASE_URL / SANTAI_AI_TOKEN missing).');
-    msg = await broker.messages.create({ model: 'anthropic-claude-bedrock-haiku5.5', max_tokens, system, messages });
+    // Thinking would eat into the broker's 2048-token cap and cut the JSON reply short.
+    msg = await broker.messages.create({ model: 'anthropic-claude-bedrock-haiku5.5', max_tokens, system, messages, thinking: { type: 'disabled' } });
   }
   return msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
 }

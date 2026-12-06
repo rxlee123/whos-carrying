@@ -1,0 +1,180 @@
+1
+00:00:00,307 --> 00:00:02,964
+Every group assignment has one big question.
+
+2
+00:00:02,994 --> 00:00:04,413
+Who's actually carrying?
+
+3
+00:00:04,613 --> 00:00:06,775
+Who's Carrying splits group work fairly.
+
+4
+00:00:06,805 --> 00:00:08,670
+No sign-up, just one link for the
+
+5
+00:00:08,690 --> 00:00:09,575
+whole group.
+
+6
+00:00:09,807 --> 00:00:10,544
+Start a group,
+
+7
+00:00:10,564 --> 00:00:11,542
+name the assignment,
+
+8
+00:00:11,562 --> 00:00:12,835
+and add your teammates.
+
+9
+00:00:17,430 --> 00:00:19,248
+Then paste the brief or upload the
+
+10
+00:00:19,268 --> 00:00:21,666
+PDF, and we pull the text straight out.
+
+11
+00:00:21,876 --> 00:00:23,062
+Hit Break it down,
+
+12
+00:00:23,082 --> 00:00:25,186
+and AI turns the brief into tasks,
+
+13
+00:00:25,206 --> 00:00:27,631
+each worth one to eight effort points.
+
+14
+00:00:27,838 --> 00:00:29,648
+Share one link in the group chat,
+
+15
+00:00:29,668 --> 00:00:31,420
+and everyone joins from there.
+
+16
+00:00:31,624 --> 00:00:32,776
+Claim tasks yourself,
+
+17
+00:00:32,796 --> 00:00:34,064
+or press Fair split.
+
+18
+00:00:34,094 --> 00:00:35,968
+The biggest jobs go to whoever has
+
+19
+00:00:35,988 --> 00:00:37,195
+the lightest load.
+
+20
+00:00:37,404 --> 00:00:38,602
+The board updates live,
+
+21
+00:00:38,622 --> 00:00:40,515
+so when a teammate finishes something,
+
+22
+00:00:40,535 --> 00:00:41,591
+everyone sees it.
+
+23
+00:00:43,504 --> 00:00:44,715
+Done with your part?
+
+24
+00:00:44,745 --> 00:00:46,049
+Hand it in with a link,
+
+25
+00:00:46,069 --> 00:00:47,939
+a file, or a note as evidence.
+
+26
+00:00:52,005 --> 00:00:53,934
+Load bars show who's above or below
+
+27
+00:00:53,954 --> 00:00:54,990
+their fair share,
+
+28
+00:00:55,010 --> 00:00:56,957
+and every change is timestamped.
+
+29
+00:00:57,204 --> 00:00:58,620
+Then open the receipt.
+
+30
+00:00:58,650 --> 00:00:59,954
+It shows who did what,
+
+31
+00:00:59,974 --> 00:01:01,032
+with the evidence,
+
+32
+00:01:01,052 --> 00:01:03,128
+ready to print for peer evaluation.
+
+33
+00:01:03,158 --> 00:01:05,423
+Or send your lecturer a read-only link.
+
+34
+00:01:05,631 --> 00:01:07,204
+There's even a summary card for the
+
+35
+00:01:07,224 --> 00:01:08,024
+group chat.
+
+36
+00:01:12,611 --> 00:01:13,814
+Leave a group any time,
+
+37
+00:01:13,834 --> 00:01:15,839
+and your finished work stays credited.
+
+38
+00:01:21,487 --> 00:01:23,313
+Find all your groups in one place,
+
+39
+00:01:23,333 --> 00:01:25,591
+and switch to dark mode for late nights.
+
+40
+00:01:29,304 --> 00:01:32,152
+Just curious? Try a sample assignment first.
+
+41
+00:01:35,608 --> 00:01:37,431
+And once you know your way around,
+
+42
+00:01:37,451 --> 00:01:39,177
+hide the tutorial in settings.
+
+43
+00:01:43,504 --> 00:01:44,491
+Who's Carrying.
+
+44
+00:01:44,521 --> 00:01:45,348
+Fair group work,
+
+45
+00:01:45,368 --> 00:01:46,424
+with the receipts.
+
