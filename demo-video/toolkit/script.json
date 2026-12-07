@@ -1,0 +1,19 @@
+[
+ {"id":"intro","label":"","say":["Every group assignment has one big question.","Who's actually carrying?"]},
+ {"id":"home","label":"No sign-up","say":["Who's Carrying splits group work fairly.","No sign-up, just one link for the whole group."]},
+ {"id":"new","label":"Start a group","say":["Start a group, name the assignment, and add your teammates."]},
+ {"id":"brief","label":"Paste or upload the brief","say":["Then paste the brief or upload the PDF, and we pull the text straight out."]},
+ {"id":"ai","label":"AI breakdown","say":["Hit Break it down, and AI turns the brief into tasks, each worth one to eight effort points."]},
+ {"id":"share","label":"One link","say":["Share one link in the group chat, and everyone joins from there."]},
+ {"id":"fair","label":"Claim & Fair split","say":["Claim tasks yourself, or press Fair split.","The biggest jobs go to whoever has the lightest load."]},
+ {"id":"live","label":"Live updates","say":["The board updates live, so when a teammate finishes something, everyone sees it."]},
+ {"id":"handin","label":"Hand in with evidence","say":["Done with your part?","Hand it in with a link, a file, or a note as evidence."]},
+ {"id":"fairness","label":"Fair share & change log","say":["Load bars show who's above or below their fair share, and every change is timestamped."]},
+ {"id":"receipt","label":"The receipt","say":["Then open the receipt.","It shows who did what, with the evidence, ready to print for peer evaluation.","Or send your lecturer a read-only link."]},
+ {"id":"card","label":"Summary card","say":["There's even a summary card for the group chat."]},
+ {"id":"leave","label":"Leave group","say":["Leave a group any time, and your finished work stays credited."]},
+ {"id":"groups","label":"Your groups & dark mode","say":["Find all your groups in one place, and switch to dark mode for late nights."]},
+ {"id":"sample","label":"Try a sample","say":["Just curious? Try a sample assignment first."]},
+ {"id":"tutorial","label":"Hide tutorial","say":["And once you know your way around, hide the tutorial in settings."]},
+ {"id":"outro","label":"","say":["Who's Carrying.","Fair group work, with the receipts."]}
+]

@@ -1,0 +1,9 @@
+{
+  "name": "whos-carrying-demo-video",
+  "private": true,
+  "type": "module",
+  "description": "Records the Who's Carrying? demo video. Not part of the app.",
+  "devDependencies": {
+    "playwright": "^1.49.0"
+  }
+}

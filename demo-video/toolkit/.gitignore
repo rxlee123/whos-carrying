@@ -1,0 +1,14 @@
+node_modules/
+frames/
+vo/
+chk/
+kokoro.onnx
+voices.bin
+*.pdf
+*.png
+rec.json
+created.json
+concat.txt
+mix.wav
+out.mp4
+out.srt
